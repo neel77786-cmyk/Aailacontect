@@ -86,9 +86,9 @@ async function invitesHandler(req, res) {
               const name = mData.name || "Family Member";
               candidateMap.set(mDoc.id, {
                 uid: mDoc.id,
-                userCode: mData.userCode || mData.memberId || mDoc.id,
                 name,
                 familyName: famName,
+                role: mData.role || "MEMBER",
                 initials: mData.initials || name.substring(0, 2).toUpperCase(),
               });
             }
