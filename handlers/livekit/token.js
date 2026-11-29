@@ -1,5 +1,6 @@
 import { requireApprovedMember } from "../../lib/auth-middleware.js";
 import { generateLiveKitToken } from "../../lib/livekit.js";
+import { getFirebaseAdmin, getFirestore } from "../../lib/firebase-admin.js";
 
 /**
  * POST /api/livekit/token
@@ -14,7 +15,7 @@ async function tokenHandler(req, res) {
 
   try {
     const { uid, familyId, name } = req.user;
-    const { roomName, participantName } = req.body || {};
+    const { roomName, participantName, notifyGroup } = req.body || {};
 
     if (!roomName || typeof roomName !== "string" || roomName.trim().length === 0) {
       return res.status(400).json({
@@ -36,6 +37,49 @@ async function tokenHandler(req, res) {
     );
 
     console.log(`[LIVEKIT] token family=${familyId} uid=${uid} room=${scopedRoomName}`);
+
+    if (notifyGroup === true) {
+      try {
+        const firestore = getFirestore();
+        const memSnap = await firestore
+          .collection("families")
+          .doc(familyId)
+          .collection("members")
+          .where("status", "==", "APPROVED")
+          .get();
+        const tokenSet = new Set();
+        memSnap.docs.forEach((doc) => {
+          if (doc.id === uid) return;
+          const d = doc.data();
+          if (d.fcmToken) tokenSet.add(d.fcmToken);
+          if (Array.isArray(d.fcmTokens)) {
+            d.fcmTokens.forEach((t) => {
+              if (typeof t === "string" && t.trim().length > 0) tokenSet.add(t.trim());
+            });
+          }
+        });
+        const tokens = Array.from(tokenSet);
+        if (tokens.length > 0) {
+          await getFirebaseAdmin()
+            .messaging()
+            .sendEachForMulticast({
+              tokens,
+              android: { priority: "high", ttl: 30000 },
+              data: {
+                type: "group_call",
+                familyId: String(familyId),
+                roomName: String(roomName.trim()),
+                callerName: String(displayName),
+                title: "Family Group Video Call",
+                body: `${displayName} started a Family Group Call. Open Calls tab to join!`,
+              },
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Non-fatal group notification
+      }
+    }
 
     return res.status(200).json({
       success: true,
