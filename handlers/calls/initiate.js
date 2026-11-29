@@ -54,6 +54,10 @@ async function initiateHandler(req, res) {
     const receiver = memberDoc.data();
     const safeCallerName =
       typeof name === "string" && name.trim().length > 0 ? name.trim() : "Family Member";
+    const safeReceiverName =
+      typeof receiver.name === "string" && receiver.name.trim().length > 0
+        ? receiver.name.trim()
+        : "Family Member";
     const callId = uuidv4();
     const roomName = `call_${callId.replace(/-/g, "").substring(0, 12)}`;
     const now = new Date().toISOString();
