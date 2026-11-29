@@ -189,19 +189,34 @@ async function invitesHandler(req, res) {
           createdAt: nowIso,
         });
 
-        // Best-effort FCM push notification to the target user
+        // Best-effort FCM push notification strictly to the selected targetUid
         try {
           const tokens = new Set();
+          let ownFam = null;
           if (targetUserCode) {
             const uDoc = await firestore.collection("users").doc(targetUserCode).get();
-            const ownFam = uDoc.exists ? uDoc.data().ownFamilyId : null;
-            if (ownFam) {
-              const mDoc = await firestore.collection("families").doc(ownFam).collection("members").doc(targetUid).get();
-              if (mDoc.exists) {
-                const md = mDoc.data();
-                if (md.fcmToken) tokens.add(md.fcmToken);
-                if (Array.isArray(md.fcmTokens)) md.fcmTokens.forEach((t) => { if (t) tokens.add(t); });
-              }
+            ownFam = uDoc.exists ? uDoc.data().ownFamilyId : null;
+          } else {
+            const uSnap = await firestore
+              .collection("users")
+              .where("uid", "==", targetUid)
+              .limit(1)
+              .get();
+            if (!uSnap.empty) {
+              ownFam = uSnap.docs[0].data().ownFamilyId || null;
+            }
+          }
+          if (ownFam) {
+            const mDoc = await firestore
+              .collection("families")
+              .doc(ownFam)
+              .collection("members")
+              .doc(targetUid)
+              .get();
+            if (mDoc.exists) {
+              const md = mDoc.data();
+              if (md.fcmToken) tokens.add(md.fcmToken);
+              if (Array.isArray(md.fcmTokens)) md.fcmTokens.forEach((t) => { if (t) tokens.add(t); });
             }
           }
           if (tokens.size > 0) {
