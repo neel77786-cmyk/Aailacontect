@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { getAuth, getFirestore } from "../../lib/firebase-admin.js";
+import admin from "firebase-admin";
 import { signToken } from "../../lib/auth-middleware.js";
 import { isValidEmail, normalizeEmail, verifyOtpProofToken } from "../../lib/email-otp.js";
 import {
@@ -43,6 +44,8 @@ export default async function handler(req, res) {
       familyName,
       adminName,
       familyId,
+      familyJoinId,
+      accountRole = "ADMIN",
       password,
       email,
       otpToken,
@@ -51,24 +54,36 @@ export default async function handler(req, res) {
       memberUnit = 5,
     } = req.body || {};
 
+    const cleanRole = String(accountRole || "ADMIN").trim().toUpperCase() === "MEMBER" ? "MEMBER" : "ADMIN";
+    const rawTargetFamilyId = (familyJoinId || familyId || "").trim().toUpperCase();
+
+    if (cleanRole === "MEMBER") {
+      const memberErrors = collectErrors([
+        validateFamilyId(rawTargetFamilyId),
+        validateName(adminName, "Your name"),
+        validatePassword(password),
+      ]);
+      if (memberErrors) {
+        return res.status(400).json({ success: false, errors: memberErrors });
+      }
+    } else {
+      const validationList = [
+        validateName(familyName, "Family name"),
+        validateName(adminName, "Your name"),
+        validatePassword(password),
+      ];
+      if (familyId && typeof familyId === "string" && familyId.trim().isNotEmpty !== false) {
+        validationList.push(validateFamilyId(familyId));
+      }
+      const errors = collectErrors(validationList);
+      if (errors) {
+        return res.status(400).json({ success: false, errors });
+      }
+    }
+
     const parsedMemberUnit = Math.min(Math.max(parseInt(memberUnit, 10) || 5, 1), 1000);
     const cleanEmail = normalizeEmail(email || "");
-
-    const validationList = [
-      validateName(familyName, "Family name"),
-      validateName(adminName, "Your name"),
-      validatePassword(password),
-    ];
-    if (familyId && typeof familyId === "string" && familyId.trim().isNotEmpty !== false) {
-      validationList.push(validateFamilyId(familyId));
-    }
-
-    const errors = collectErrors(validationList);
-    if (errors) {
-      return res.status(400).json({ success: false, errors });
-    }
-
-    const cleanFamilyName = familyName.trim();
+    const cleanFamilyName = (familyName || "").trim();
     const cleanAdminName = adminName.trim();
     const auth = getAuth();
     const firestore = getFirestore();
@@ -106,7 +121,130 @@ export default async function handler(req, res) {
       }
     }
 
-    // Hash password securely with bcryptjs
+    // Handle MEMBER registration: join an existing family (strictly 1 Admin per family)
+    if (cleanRole === "MEMBER") {
+      const targetFamRef = firestore.collection("families").doc(rawTargetFamilyId);
+      const targetFamDoc = await targetFamRef.get();
+      if (!targetFamDoc.exists) {
+        return res.status(404).json({
+          success: false,
+          error: `Family Join ID "${rawTargetFamilyId}" does not exist.`,
+        });
+      }
+      const targetFamData = targetFamDoc.data();
+      const famUnit = Number(targetFamData.memberUnit || 0);
+      if (famUnit > 0) {
+        const approvedSnap = await targetFamRef
+          .collection("members")
+          .where("status", "==", "APPROVED")
+          .get();
+        if (approvedSnap.size >= famUnit) {
+          return res.status(403).json({
+            success: false,
+            error: `Family member unit limit (${famUnit}) is full. Ask the Family Admin to increase the unit.`,
+          });
+        }
+      }
+
+      let memberUserCode = generateCode("USR", 6);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const uDoc = await firestore.collection("users").doc(memberUserCode).get();
+        if (!uDoc.exists) break;
+        memberUserCode = generateCode("USR", 6);
+      }
+
+      const syntheticMemberEmail = `member.${memberUserCode.toLowerCase()}@aaila.family`;
+      const memberAuthRecord = await auth.createUser({
+        email: syntheticMemberEmail,
+        password,
+        displayName: cleanAdminName,
+      });
+      const mUid = memberAuthRecord.uid;
+      const nowIso = new Date().toISOString();
+      const needsApproval = targetFamData.requireAdminApproval ?? true;
+      const memberStatus = needsApproval ? "PENDING" : "APPROVED";
+
+      const batch = firestore.batch();
+      batch.set(firestore.collection("users").doc(memberUserCode), {
+        uid: mUid,
+        userCode: memberUserCode,
+        name: cleanAdminName,
+        email: cleanEmail || null,
+        emailVerified,
+        passwordHash,
+        ownFamilyId: rawTargetFamilyId,
+        families: [rawTargetFamilyId],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      batch.set(targetFamRef.collection("members").doc(mUid), {
+        uid: mUid,
+        userCode: memberUserCode,
+        memberId: memberUserCode,
+        name: cleanAdminName,
+        email: cleanEmail || null,
+        relationship: "Family Member",
+        role: "MEMBER",
+        status: memberStatus,
+        onlineStatus: memberStatus === "APPROVED" ? "AVAILABLE" : "OFFLINE",
+        statusNote: memberStatus === "APPROVED" ? "Joined family space" : "Waiting for admin approval",
+        initials: cleanAdminName.substring(0, 2).toUpperCase(),
+        avatarColorIndex: cleanAdminName.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % 6,
+        lastSeen: nowIso,
+        createdAt: nowIso,
+      });
+      await batch.commit();
+
+      if (memberStatus === "PENDING" && targetFamData.adminUid) {
+        const adminDoc = await targetFamRef.collection("members").doc(targetFamData.adminUid).get();
+        if (adminDoc.exists) {
+          const aData = adminDoc.data();
+          const tSet = new Set();
+          if (aData.fcmToken) tSet.add(aData.fcmToken);
+          if (Array.isArray(aData.fcmTokens)) {
+            aData.fcmTokens.forEach((t) => {
+              if (typeof t === "string" && t.trim()) tSet.add(t.trim());
+            });
+          }
+          const tokens = Array.from(tSet);
+          if (tokens.length > 0) {
+            await admin
+              .messaging()
+              .sendEachForMulticast({
+                tokens,
+                android: { priority: "high", ttl: 30000 },
+                data: {
+                  type: "join_request",
+                  familyId: rawTargetFamilyId,
+                  requesterId: mUid,
+                  requesterName: cleanAdminName,
+                  title: "New Join Request",
+                  body: `${cleanAdminName} wants to join ${targetFamData.familyName || rawTargetFamilyId}`,
+                },
+              })
+              .catch(() => {});
+          }
+        }
+      }
+
+      const memberToken = memberStatus === "APPROVED" ? signToken(mUid, rawTargetFamilyId, "MEMBER") : null;
+      return res.status(201).json({
+        success: true,
+        userId: memberUserCode,
+        authUid: mUid,
+        familyId: rawTargetFamilyId,
+        familyJoinId: rawTargetFamilyId,
+        familyName: targetFamData.familyName || "Family Space",
+        adminName: targetFamData.adminName || "Admin",
+        memberUnit: famUnit,
+        role: "MEMBER",
+        status: memberStatus,
+        token: memberToken,
+        expiresIn: process.env.JWT_EXPIRY || "365d",
+      });
+    }
+
+    // Hash password securely with bcryptjs (ADMIN creates a new Family Space)
     const passwordHash = await bcrypt.hash(password, 10);
 
     // Generate collision-resistant unique User ID and Family Join ID

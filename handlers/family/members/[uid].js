@@ -100,7 +100,19 @@ async function memberByUidHandler(req, res) {
       }
       updates.status = status;
     }
-    if (memberRole) updates.role = memberRole;
+    if (memberRole) {
+      if (String(memberRole).toUpperCase() === "ADMIN") {
+        const famDoc = await firestore.collection("families").doc(familyId).get();
+        const adminUid = famDoc.exists ? famDoc.data().adminUid : null;
+        if (adminUid && adminUid !== targetUid) {
+          return res.status(403).json({
+            success: false,
+            error: "This family already has an Admin. Only one Admin is allowed per family.",
+          });
+        }
+      }
+      updates.role = memberRole;
+    }
     if (onlineStatus) updates.onlineStatus = onlineStatus;
     if (statusNote !== undefined) updates.statusNote = statusNote;
 

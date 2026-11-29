@@ -132,6 +132,45 @@ async function handleAuthenticatedJoin(req, res) {
         .catch(() => {});
     }
 
+    if (status === "PENDING" && targetFamilyData.adminUid) {
+      try {
+        const adminDoc = await targetFamilyRef
+          .collection("members")
+          .doc(targetFamilyData.adminUid)
+          .get();
+        if (adminDoc.exists) {
+          const aData = adminDoc.data();
+          const tokenSet = new Set();
+          if (aData.fcmToken) tokenSet.add(aData.fcmToken);
+          if (Array.isArray(aData.fcmTokens)) {
+            aData.fcmTokens.forEach((t) => {
+              if (typeof t === "string" && t.trim()) tokenSet.add(t.trim());
+            });
+          }
+          const tokens = Array.from(tokenSet);
+          if (tokens.length > 0) {
+            await admin
+              .messaging()
+              .sendEachForMulticast({
+                tokens,
+                android: { priority: "high", ttl: 30000 },
+                data: {
+                  type: "join_request",
+                  familyId: targetFamilyId,
+                  requesterId: uid,
+                  requesterName: callerName,
+                  title: "New Join Request",
+                  body: `${callerName} wants to join ${targetFamilyData.familyName || targetFamilyId}`,
+                },
+              })
+              .catch(() => {});
+          }
+        }
+      } catch (_fcmErr) {
+        // Non-fatal
+      }
+    }
+
     return res.status(201).json({
       success: true,
       userId: userCode,
@@ -243,6 +282,41 @@ async function handleLegacyInviteJoin(req, res) {
     await batch.commit();
 
     const token = status === "APPROVED" ? signToken(memberUid, cleanFamilyId, "MEMBER") : null;
+    if (status === "PENDING" && familyData.adminUid) {
+      try {
+        const adminDoc = await familyRef.collection("members").doc(familyData.adminUid).get();
+        if (adminDoc.exists) {
+          const aData = adminDoc.data();
+          const tokenSet = new Set();
+          if (aData.fcmToken) tokenSet.add(aData.fcmToken);
+          if (Array.isArray(aData.fcmTokens)) {
+            aData.fcmTokens.forEach((t) => {
+              if (typeof t === "string" && t.trim()) tokenSet.add(t.trim());
+            });
+          }
+          const tokens = Array.from(tokenSet);
+          if (tokens.length > 0) {
+            await admin
+              .messaging()
+              .sendEachForMulticast({
+                tokens,
+                android: { priority: "high", ttl: 30000 },
+                data: {
+                  type: "join_request",
+                  familyId: cleanFamilyId,
+                  requesterId: memberUid,
+                  requesterName: cleanName,
+                  title: "New Join Request",
+                  body: `${cleanName} wants to join ${familyData.familyName || cleanFamilyId}`,
+                },
+              })
+              .catch(() => {});
+          }
+        }
+      } catch (_fcmErr) {
+        // Non-fatal
+      }
+    }
     return res.status(201).json({
       success: true,
       userId: memberUid,
