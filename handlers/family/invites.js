@@ -141,12 +141,6 @@ async function invitesHandler(req, res) {
     const action = req.body?.action?.toString().trim().toUpperCase() || "";
 
     if (action === "SEND_MEMBER_INVITE") {
-      if (role !== "ADMIN") {
-        return res.status(403).json({
-          success: false,
-          error: "Only the Family Admin can send member invites.",
-        });
-      }
       const targetUid = req.body?.targetUid?.toString().trim() || "";
       const targetUserCode = req.body?.targetUserCode?.toString().trim() || "";
       const targetName = req.body?.targetName?.toString().trim() || "Member";
