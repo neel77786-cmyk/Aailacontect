@@ -22,6 +22,30 @@ function generateCode(prefix, length = 6) {
   return `${prefix}-${out}`;
 }
 
+function generateNamedFamilyId(familyName) {
+  const core = (familyName || "")
+    .replace(/\b(the|family|parivar|home|space)\b/gi, " ")
+    .replace(/[^A-Za-z0-9]/g, "")
+    .toUpperCase()
+    .slice(0, 10);
+  const prefix = core.length >= 2 ? core : "FAM";
+  const digits = String(crypto.randomInt(1000, 10000));
+  return `${prefix}-${digits}`;
+}
+
+async function resolveFamilyByIdOrJoinId(firestore, rawId) {
+  const directRef = firestore.collection("families").doc(rawId);
+  const directDoc = await directRef.get();
+  if (directDoc.exists) return directDoc;
+
+  const byJoinSnap = await firestore
+    .collection("families")
+    .where("joinId", "==", rawId)
+    .limit(1)
+    .get();
+  return byJoinSnap.empty ? null : byJoinSnap.docs[0];
+}
+
 /**
  * POST /api/auth/register
  *
@@ -123,14 +147,15 @@ export default async function handler(req, res) {
 
     // Handle MEMBER registration: join an existing family (strictly 1 Admin per family)
     if (cleanRole === "MEMBER") {
-      const targetFamRef = firestore.collection("families").doc(rawTargetFamilyId);
-      const targetFamDoc = await targetFamRef.get();
-      if (!targetFamDoc.exists) {
+      const targetFamDoc = await resolveFamilyByIdOrJoinId(firestore, rawTargetFamilyId);
+      if (!targetFamDoc || !targetFamDoc.exists) {
         return res.status(404).json({
           success: false,
-          error: `Family Join ID "${rawTargetFamilyId}" does not exist.`,
+          error: `Family ID or Join ID "${rawTargetFamilyId}" does not exist.`,
         });
       }
+      const targetFamRef = targetFamDoc.ref;
+      const resolvedTargetFamilyId = targetFamDoc.id;
       const targetFamData = targetFamDoc.data();
       const famUnit = Number(targetFamData.memberUnit || 0);
       if (famUnit > 0) {
@@ -172,8 +197,8 @@ export default async function handler(req, res) {
         email: cleanEmail || null,
         emailVerified,
         passwordHash,
-        ownFamilyId: rawTargetFamilyId,
-        families: [rawTargetFamilyId],
+        ownFamilyId: resolvedTargetFamilyId,
+        families: [resolvedTargetFamilyId],
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -227,13 +252,13 @@ export default async function handler(req, res) {
         }
       }
 
-      const memberToken = memberStatus === "APPROVED" ? signToken(mUid, rawTargetFamilyId, "MEMBER") : null;
+      const memberToken = memberStatus === "APPROVED" ? signToken(mUid, resolvedTargetFamilyId, "MEMBER") : null;
       return res.status(201).json({
         success: true,
         userId: memberUserCode,
         authUid: mUid,
-        familyId: rawTargetFamilyId,
-        familyJoinId: rawTargetFamilyId,
+        familyId: resolvedTargetFamilyId,
+        familyJoinId: targetFamData.joinId || resolvedTargetFamilyId,
         familyName: targetFamData.familyName || "Family Space",
         adminName: targetFamData.adminName || "Admin",
         memberUnit: famUnit,
@@ -247,11 +272,12 @@ export default async function handler(req, res) {
     // Hash password securely with bcryptjs (ADMIN creates a new Family Space)
     const passwordHash = await bcrypt.hash(password, 10);
 
-    // Generate collision-resistant unique User ID and Family Join ID
+    // Generate collision-resistant unique User ID, named Family ID (e.g. HASAN-4821), and Join ID (FAM-XXXXXX)
     let userCode = generateCode("USR", 6);
     let cleanFamilyId = familyId?.trim()
       ? familyId.trim().toUpperCase()
-      : generateCode("FAM", 6);
+      : generateNamedFamilyId(cleanFamilyName);
+    const cleanJoinId = generateCode("FAM", 6);
 
     // Reserve both IDs atomically in a Firestore transaction
     let reserved = false;
@@ -271,7 +297,7 @@ export default async function handler(req, res) {
               statusCode: 409,
             });
           }
-          cleanFamilyId = generateCode("FAM", 6);
+          cleanFamilyId = generateNamedFamilyId(cleanFamilyName);
           return false;
         }
         return true;
@@ -327,7 +353,8 @@ export default async function handler(req, res) {
 
     const familyData = {
       familyId: cleanFamilyId,
-      familyJoinId: cleanFamilyId,
+      joinId: cleanJoinId,
+      familyJoinId: cleanJoinId,
       familyName: cleanFamilyName,
       adminName: cleanAdminName,
       adminUid: uid,
@@ -391,7 +418,7 @@ export default async function handler(req, res) {
       userId: userCode,
       authUid: uid,
       familyId: cleanFamilyId,
-      familyJoinId: cleanFamilyId,
+      familyJoinId: cleanJoinId,
       familyName: cleanFamilyName,
       adminName: cleanAdminName,
       memberUnit: parsedMemberUnit,

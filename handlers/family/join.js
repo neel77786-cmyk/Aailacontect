@@ -51,15 +51,27 @@ async function handleAuthenticatedJoin(req, res) {
     }
 
     const firestore = getFirestore();
-    const targetFamilyRef = firestore.collection("families").doc(targetFamilyId);
-    const targetFamilyDoc = await targetFamilyRef.get();
+    let targetFamilyDoc = await firestore.collection("families").doc(targetFamilyId).get();
+    if (!targetFamilyDoc.exists) {
+      const byJoinSnap = await firestore
+        .collection("families")
+        .where("joinId", "==", targetFamilyId)
+        .limit(1)
+        .get();
+      if (!byJoinSnap.empty) {
+        targetFamilyDoc = byJoinSnap.docs[0];
+      }
+    }
 
     if (!targetFamilyDoc.exists) {
       return res.status(404).json({
         success: false,
-        error: `Family Join ID "${targetFamilyId}" does not exist.`,
+        error: `Family ID or Join ID "${targetFamilyId}" does not exist.`,
       });
     }
+
+    const targetFamilyRef = targetFamilyDoc.ref;
+    const resolvedTargetFamilyId = targetFamilyDoc.id;
 
     const targetFamilyData = targetFamilyDoc.data();
     const memberUnit = Number(targetFamilyData.memberUnit || 0);
@@ -126,7 +138,7 @@ async function handleAuthenticatedJoin(req, res) {
         .collection("users")
         .doc(userCode)
         .set(
-          { families: admin.firestore.FieldValue.arrayUnion(targetFamilyId) },
+          { families: admin.firestore.FieldValue.arrayUnion(resolvedTargetFamilyId) },
           { merge: true }
         )
         .catch(() => {});
