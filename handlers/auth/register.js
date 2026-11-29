@@ -145,6 +145,9 @@ export default async function handler(req, res) {
       }
     }
 
+    // Hash password securely with bcryptjs (used for both MEMBER and ADMIN registration)
+    const passwordHash = await bcrypt.hash(password, 10);
+
     // Handle MEMBER registration: join an existing family (strictly 1 Admin per family)
     if (cleanRole === "MEMBER") {
       const targetFamDoc = await resolveFamilyByIdOrJoinId(firestore, rawTargetFamilyId);
@@ -268,9 +271,6 @@ export default async function handler(req, res) {
         expiresIn: process.env.JWT_EXPIRY || "365d",
       });
     }
-
-    // Hash password securely with bcryptjs (ADMIN creates a new Family Space)
-    const passwordHash = await bcrypt.hash(password, 10);
 
     // Generate collision-resistant unique User ID, named Family ID (e.g. HASAN-4821), and Join ID (FAM-XXXXXX)
     let userCode = generateCode("USR", 6);
