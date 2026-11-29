@@ -24,7 +24,10 @@ async function tokenHandler(req, res) {
       });
     }
 
-    const displayName = participantName?.trim() || name || `User-${uid.substring(0, 6)}`;
+    const displayName =
+      (typeof name === "string" && name.trim().length > 0 ? name.trim() : null) ||
+      participantName?.trim() ||
+      `User-${uid.substring(0, 6)}`;
 
     // Scope room name to the family for strict isolation
     const scopedRoomName = `${familyId}_${roomName.trim()}`;
