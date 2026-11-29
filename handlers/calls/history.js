@@ -56,6 +56,8 @@ async function historyHandler(req, res) {
           roomName: data.roomName || `call_${doc.id}`,
           status: data.status,
           startTime: data.startTime,
+          livekitToken: data.receiverLivekitToken || null,
+          livekitUrl: data.livekitUrl || null,
         };
       }
 
@@ -134,6 +136,8 @@ async function historyHandler(req, res) {
                 roomName: cData.roomName || `call_${cDoc.id}`,
                 status: cData.status,
                 startTime: cData.startTime,
+                livekitToken: cData.receiverLivekitToken || null,
+                livekitUrl: cData.livekitUrl || null,
               };
               break;
             }

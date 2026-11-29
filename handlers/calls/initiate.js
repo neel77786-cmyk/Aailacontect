@@ -75,12 +75,32 @@ async function initiateHandler(req, res) {
       createdAt: now,
     };
 
+    // Generate both caller & receiver LiveKit tokens in parallel BEFORE writing/pushing
+    // so Device B can connect to LiveKit immediately on answer with zero extra HTTP roundtrip!
+    const scopedRoomName = `${familyId}_${roomName}`;
+    const [callerLivekit, receiverLivekit] = await Promise.all([
+      generateLiveKitToken(`${familyId}_${uid}`, safeCallerName, scopedRoomName).catch((lkErr) => {
+        console.error("[CALL] Caller LiveKit token error:", lkErr?.message || lkErr);
+        return null;
+      }),
+      generateLiveKitToken(`${familyId}_${targetMemberId}`, safeReceiverName, scopedRoomName).catch((lkErr) => {
+        console.error("[CALL] Receiver LiveKit token error:", lkErr?.message || lkErr);
+        return null;
+      }),
+    ]);
+
+    const callDataWithTokens = {
+      ...callData,
+      receiverLivekitToken: receiverLivekit?.token || null,
+      livekitUrl: receiverLivekit?.url || callerLivekit?.url || null,
+    };
+
     await firestore
       .collection("families")
       .doc(familyId)
       .collection("calls")
       .doc(callId)
-      .set(callData);
+      .set(callDataWithTokens);
 
     // Send high-priority data-only FCM push to ALL registered receiver devices
     const tokenSet = new Set();
@@ -111,6 +131,8 @@ async function initiateHandler(req, res) {
               callerName: safeCallerName,
               callType: String(cleanType),
               roomName: String(roomName),
+              livekitToken: String(receiverLivekit?.token || ""),
+              livekitUrl: String(receiverLivekit?.url || ""),
               title: `Incoming ${cleanType === "VIDEO" ? "Video" : "Voice"} Call`,
               body: `Incoming ${cleanType === "VIDEO" ? "Video" : "Voice"} Call from ${safeCallerName}`,
             },
@@ -152,19 +174,8 @@ async function initiateHandler(req, res) {
       }
     }
 
-    // Generate LiveKit token immediately to eliminate a 2nd network roundtrip
-    let livekit = null;
-    try {
-      const scopedRoomName = `${familyId}_${roomName}`;
-      const participantIdentity = `${familyId}_${uid}`;
-      livekit = await generateLiveKitToken(participantIdentity, safeCallerName, scopedRoomName);
-    } catch (lkErr) {
-      console.error("[CALL] LiveKit token generation failed during initiate:", lkErr?.message || lkErr);
-      // Fallback: client can still request /api/livekit/token if needed
-    }
-
     console.log(
-      `[CALL] initiate family=${familyId} caller=${uid} receiver=${targetMemberId} type=${cleanType} callId=${callId} fcmTokens=${tokens.length} fcmSent=${fcmResult.successCount}/${tokens.length} livekit=${Boolean(livekit?.token)}`
+      `[CALL] initiate family=${familyId} caller=${uid} receiver=${targetMemberId} type=${cleanType} callId=${callId} fcmTokens=${tokens.length} fcmSent=${fcmResult.successCount}/${tokens.length} livekit=${Boolean(callerLivekit?.token)}`
     );
 
     return res.status(201).json({
@@ -172,8 +183,8 @@ async function initiateHandler(req, res) {
       callId,
       roomName,
       status: "OFFERING",
-      livekitToken: livekit?.token || null,
-      livekitUrl: livekit?.url || null,
+      livekitToken: callerLivekit?.token || null,
+      livekitUrl: callerLivekit?.url || null,
     });
   } catch (err) {
     console.error("Error initiating call:", err);
