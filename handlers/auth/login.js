@@ -72,6 +72,7 @@ export default async function handler(req, res) {
       }
 
       const token = signToken(uid, targetFamilyId, role);
+      const firebaseCustomToken = await auth.createCustomToken(uid).catch(() => null);
 
       return res.status(200).json({
         success: true,
@@ -84,6 +85,7 @@ export default async function handler(req, res) {
         memberName: userData.name || "Member",
         role,
         token,
+        firebaseCustomToken,
         expiresIn: process.env.JWT_EXPIRY || "24h",
       });
     }
@@ -163,6 +165,7 @@ export default async function handler(req, res) {
       });
 
       const token = signToken(uid, cleanFamilyId, role);
+      const firebaseCustomToken = await auth.createCustomToken(uid).catch(() => null);
 
       return res.status(200).json({
         success: true,
@@ -175,6 +178,7 @@ export default async function handler(req, res) {
         memberName: memberData.name || "Member",
         role,
         token,
+        firebaseCustomToken,
         expiresIn: process.env.JWT_EXPIRY || "24h",
       });
     }
@@ -253,6 +257,7 @@ export default async function handler(req, res) {
     });
 
     const token = signToken(firebaseUid, cleanFamilyId, role);
+    const firebaseCustomToken = await auth.createCustomToken(firebaseUid).catch(() => null);
 
     return res.status(200).json({
       success: true,
@@ -265,6 +270,7 @@ export default async function handler(req, res) {
       memberName: memberData.name || familyData.adminName || "Admin",
       role,
       token,
+      firebaseCustomToken,
       expiresIn: process.env.JWT_EXPIRY || "24h",
     });
   } catch (err) {

@@ -1,4 +1,4 @@
-import { getFirestore } from "../../lib/firebase-admin.js";
+import { getAuth, getFirestore } from "../../lib/firebase-admin.js";
 import { requireAuth, signToken } from "../../lib/auth-middleware.js";
 
 /**
@@ -74,9 +74,17 @@ async function meHandler(req, res) {
       }
     }
 
+    let firebaseCustomToken = null;
+    try {
+      firebaseCustomToken = await getAuth().createCustomToken(uid);
+    } catch {
+      firebaseCustomToken = null;
+    }
+
     return res.status(200).json({
       success: true,
       refreshedToken: signToken(uid, familyId, memberData.role || role),
+      firebaseCustomToken,
       user: {
         userId: memberData.userCode || uid,
         authUid: uid,
