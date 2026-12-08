@@ -76,7 +76,10 @@ export default async function handler(req, res) {
       requireAdminApproval = true,
       privateDirectoryOnly = true,
       memberUnit = 5,
+      termsAccepted = true,
     } = req.body || {};
+
+    const cleanTermsAccepted = Boolean(termsAccepted);
 
     const cleanRole = String(accountRole || "ADMIN").trim().toUpperCase() === "MEMBER" ? "MEMBER" : "ADMIN";
     const rawTargetFamilyId = (familyJoinId || familyId || "").trim().toUpperCase();
@@ -202,6 +205,8 @@ export default async function handler(req, res) {
         passwordHash,
         ownFamilyId: resolvedTargetFamilyId,
         families: [resolvedTargetFamilyId],
+        termsAccepted: cleanTermsAccepted,
+        termsAcceptedAt: cleanTermsAccepted ? nowIso : null,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -347,6 +352,8 @@ export default async function handler(req, res) {
       passwordHash,
       ownFamilyId: cleanFamilyId,
       families: [cleanFamilyId],
+      termsAccepted: cleanTermsAccepted,
+      termsAcceptedAt: cleanTermsAccepted ? now : null,
       createdAt: now,
       updatedAt: now,
     };
