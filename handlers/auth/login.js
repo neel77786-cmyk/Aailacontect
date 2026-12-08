@@ -72,7 +72,7 @@ export default async function handler(req, res) {
       }
 
       const token = signToken(uid, targetFamilyId, role);
-      const firebaseCustomToken = await auth.createCustomToken(uid).catch(() => null);
+      const firebaseCustomToken = await getAuth().createCustomToken(uid).catch(() => null);
 
       return res.status(200).json({
         success: true,
@@ -165,7 +165,7 @@ export default async function handler(req, res) {
       });
 
       const token = signToken(uid, cleanFamilyId, role);
-      const firebaseCustomToken = await auth.createCustomToken(uid).catch(() => null);
+      const firebaseCustomToken = await getAuth().createCustomToken(uid).catch(() => null);
 
       return res.status(200).json({
         success: true,
