@@ -22,6 +22,7 @@ import historyHandler from "./handlers/calls/history.js";
 import initiateHandler from "./handlers/calls/initiate.js";
 import callByIdHandler from "./handlers/calls/[callId].js";
 import livekitTokenHandler from "./handlers/livekit/token.js";
+import logSessionHandler from "./handlers/log-session.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -58,6 +59,7 @@ app.all("/api/calls/:callId", (req, res) => {
   return callByIdHandler(req, res);
 });
 app.all("/api/livekit/token", (req, res) => livekitTokenHandler(req, res));
+app.all("/api/log-session", (req, res) => logSessionHandler(req, res));
 
 // 404 fallback
 app.use((req, res) => {
